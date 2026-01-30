@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hôm Nay Ăn Gì? - 52 Món Việt Nam</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @keyframes fade-in {
+            from {
+                opacity: 0;
+                transform: translateY(-10px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+        .animate-fade-in {
+            animation: fade-in 0.5s ease-out;
+        }
+        @keyframes spin {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
+        .animate-spin {
+            animation: spin 1s linear infinite;
+        }
+    </style>
+</head>
+<body>
+    <div id="app"></div>
+
+    <script>
+        const dishes = [
+            // Hearts (♥)
+            "Phở", "Bún bò Huế", "Bún riêu", "Hủ tiếu", "Miến gà", "Cháo sườn", "Bánh canh", "Bún mọc", "Bún thang", "Mì Quảng", "Bún cá", "Bún chả cá", "Bún mắm",
+            // Diamonds (♦)
+            "Cơm tấm", "Cơm gà", "Cơm sườn", "Cơm chiên", "Cơm bò lúc lắc", "Cơm niêu", "Cơm rang", "Cơm gà xối mỡ", "Cơm trộn", "Cơm cháy", "Cơm hến", "Cơm vịt", "Cơm thịt kho",
+            // Clubs (♣)
+            "Bánh mì", "Bánh xèo", "Bánh cuốn", "Bánh khọt", "Bánh căn", "Bánh ướt", "Bánh bèo", "Bánh đúc", "Bánh hỏi", "Bánh tráng nướng", "Bánh tráng trộn", "Bánh bột lọc", "Bánh bao",
+            // Spades (♠)
+            "Bún đậu mắm tôm", "Bún chả", "Nem nướng", "Gỏi cuốn", "Chả giò", "Ốc các loại", "Lẩu Thái", "Lẩu bò", "Lẩu hải sản", "BBQ nướng", "Gà nướng", "Vịt quay", "Hải sản"
+        ];
+
+        let currentDish = "???";
+        let isSpinning = false;
+        let history = [];
+
+        function randomizeDish() {
+            if (isSpinning) return;
+            
+            isSpinning = true;
+            render();
+            
+            let counter = 0;
+            const maxSpins = 20;
+            
+            const spinInterval = setInterval(() => {
+                const randomIndex = Math.floor(Math.random() * dishes.length);
+                currentDish = dishes[randomIndex];
+                render();
+                counter++;
+                
+                if (counter >= maxSpins) {
+                    clearInterval(spinInterval);
+                    const finalIndex = Math.floor(Math.random() * dishes.length);
+                    currentDish = dishes[finalIndex];
+                    history = [currentDish, ...history.slice(0, 4)];
+                    isSpinning = false;
+                    render();
+                }
+            }, 100);
+        }
+
+        function render() {
+            const app = document.getElementById('app');
+            app.innerHTML = `
+                <div class="min-h-screen bg-gradient-to-br from-orange-400 via-red-400 to-pink-500 p-4 flex items-center justify-center">
+                    <div class="w-full max-w-md">
+                        <!-- Header -->
+                        <div class="text-center mb-8">
+                            <div class="flex items-center justify-center gap-2 mb-2">
+                                <span class="text-4xl">✨</span>
+                                <h1 class="text-4xl font-bold text-white">
+                                    Hôm Nay Ăn Gì?
+                                </h1>
+                                <span class="text-4xl">✨</span>
+                            </div>
+                            <p class="text-white/90 text-sm">52 món ăn Việt Nam 🇻🇳</p>
+                        </div>
+
+                        <!-- Main Card -->
+                        <div class="bg-white rounded-3xl shadow-2xl p-8 mb-6">
+                            <!-- Display Area -->
+                            <div class="relative">
+                                <div class="absolute -top-4 -right-4 text-4xl">
+                                    🍴
+                                </div>
+                                
+                                <div class="text-center py-12 transition-all duration-300 ${isSpinning ? 'scale-110 blur-sm' : 'scale-100 blur-0'}">
+                                    <div class="text-6xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-orange-600 to-red-600 mb-4">
+                                        ${currentDish}
+                                    </div>
+                                    ${!isSpinning && currentDish !== "???" ? `
+                                        <div class="text-gray-500 text-sm animate-fade-in">
+                                            Chúc bạn ngon miệng! 🍜
+                                        </div>
+                                    ` : ''}
+                                </div>
+                            </div>
+
+                            <!-- Random Button -->
+                            <button
+                                onclick="randomizeDish()"
+                                ${isSpinning ? 'disabled' : ''}
+                                class="w-full py-4 rounded-2xl font-bold text-white text-xl transition-all duration-300 ${
+                                    isSpinning
+                                        ? 'bg-gray-400 cursor-not-allowed'
+                                        : 'bg-gradient-to-r from-orange-500 to-red-500 hover:from-orange-600 hover:to-red-600 hover:shadow-xl hover:scale-105 active:scale-95'
+                                }"
+                            >
+                                <div class="flex items-center justify-center gap-2">
+                                    <span class="${isSpinning ? 'animate-spin' : ''}">🔄</span>
+                                    ${isSpinning ? 'Đang chọn...' : 'Random Món Ăn'}
+                                </div>
+                            </button>
+                        </div>
+
+                        <!-- History -->
+                        ${history.length > 0 ? `
+                            <div class="bg-white/90 backdrop-blur rounded-2xl p-4 shadow-lg">
+                                <h3 class="text-sm font-semibold text-gray-700 mb-2 flex items-center gap-2">
+                                    <span>📝</span> Lịch sử (${history.length})
+                                </h3>
+                                <div class="space-y-1">
+                                    ${history.map((dish, index) => `
+                                        <div class="text-sm text-gray-600 py-1 px-3 bg-gray-50 rounded-lg">
+                                            ${index + 1}. ${dish}
+                                        </div>
+                                    `).join('')}
+                                </div>
+                            </div>
+                        ` : ''}
+
+                        <!-- Footer Info -->
+                        <div class="text-center mt-6 text-white/80 text-xs">
+                            <p>💡 Tip: Khi không biết ăn gì, hãy để may mắn quyết định!</p>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        // Initial render
+        render();
+    </script>
+</body>
+</html>
