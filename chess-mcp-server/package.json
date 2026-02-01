@@ -1,0 +1,27 @@
+{
+  "name": "chess-mcp-server",
+  "version": "1.0.0",
+  "description": "MCP server for chess move suggestions using Stockfish engine",
+  "main": "dist/index.js",
+  "type": "module",
+  "bin": {
+    "chess-mcp": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "tsc && node dist/index.js"
+  },
+  "keywords": ["mcp", "chess", "stockfish", "ai"],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.0",
+    "chess.js": "^1.0.0-beta.8",
+    "stockfish": "^16.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.0",
+    "typescript": "^5.3.0"
+  }
+}

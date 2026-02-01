@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "chess": {
+      "command": "node",
+      "args": ["/path/to/chess-mcp-server/dist/index.js"]
+    }
+  }
+}
