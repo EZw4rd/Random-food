@@ -12,13 +12,18 @@
     "start": "node dist/index.js",
     "dev": "tsc && node dist/index.js"
   },
-  "keywords": ["mcp", "chess", "stockfish", "ai"],
+  "keywords": [
+    "mcp",
+    "chess",
+    "stockfish",
+    "ai"
+  ],
   "author": "",
   "license": "MIT",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.0",
     "chess.js": "^1.0.0-beta.8",
-    "stockfish": "^16.0.0"
+    "stockfish.js": "^10.0.2"
   },
   "devDependencies": {
     "@types/node": "^20.10.0",

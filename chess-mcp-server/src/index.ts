@@ -8,88 +8,82 @@ import {
   Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 import { Chess, Square } from "chess.js";
-import { spawn, ChildProcess } from "child_process";
-import { EventEmitter } from "events";
+import { fileURLToPath } from "url";
+import { dirname, join } from "path";
+import { Worker } from "worker_threads";
+import { createRequire } from "module";
 
-// Stockfish Engine wrapper
-class StockfishEngine extends EventEmitter {
-  private process: ChildProcess | null = null;
+const require = createRequire(import.meta.url);
+
+// Stockfish.js Engine wrapper - runs entirely in JavaScript, no installation needed!
+class StockfishEngine {
+  private worker: Worker | null = null;
   private isReady: boolean = false;
-  private outputBuffer: string = "";
+  private messageQueue: ((data: string) => void)[] = [];
 
   async init(): Promise<boolean> {
     return new Promise((resolve) => {
       try {
-        // Try to spawn stockfish from system PATH
-        this.process = spawn("stockfish", [], {
-          stdio: ["pipe", "pipe", "pipe"],
+        // Get path to stockfish.js
+        const stockfishPath = require.resolve("stockfish.js/stockfish.js");
+
+        // Create worker with stockfish.js
+        this.worker = new Worker(stockfishPath);
+
+        this.worker.on("message", (data: string) => {
+          // Call all message handlers
+          this.messageQueue.forEach((handler) => handler(data));
         });
 
-        this.process.stdout?.on("data", (data: Buffer) => {
-          this.outputBuffer += data.toString();
-          this.emit("data", data.toString());
-        });
-
-        this.process.stderr?.on("data", (data: Buffer) => {
-          console.error("Stockfish stderr:", data.toString());
-        });
-
-        this.process.on("error", (err) => {
-          console.error("Failed to start Stockfish:", err.message);
-          this.isReady = false;
+        this.worker.on("error", (err) => {
+          console.error("Stockfish worker error:", err.message);
           resolve(false);
         });
 
-        this.process.on("close", () => {
-          this.isReady = false;
-        });
-
-        // Send UCI command and wait for uciok
+        // Send UCI command
         this.send("uci");
 
         const timeout = setTimeout(() => {
           resolve(false);
-        }, 5000);
+        }, 10000);
 
-        const checkReady = () => {
-          if (this.outputBuffer.includes("uciok")) {
+        const uciHandler = (data: string) => {
+          if (data.includes("uciok")) {
             clearTimeout(timeout);
             this.isReady = true;
             this.send("isready");
+            // Remove this handler
+            this.messageQueue = this.messageQueue.filter((h) => h !== uciHandler);
             resolve(true);
-          } else {
-            setTimeout(checkReady, 100);
           }
         };
-        checkReady();
+
+        this.messageQueue.push(uciHandler);
       } catch (error) {
+        console.error("Failed to initialize Stockfish:", error);
         resolve(false);
       }
     });
   }
 
   send(command: string): void {
-    if (this.process?.stdin) {
-      this.process.stdin.write(command + "\n");
+    if (this.worker) {
+      this.worker.postMessage(command);
     }
   }
 
-  async getBestMove(fen: string, depth: number = 15, timeMs: number = 2000): Promise<AnalysisResult> {
+  async getBestMove(fen: string, depth: number = 15, timeMs: number = 3000): Promise<AnalysisResult> {
     return new Promise((resolve) => {
-      if (!this.isReady || !this.process) {
+      if (!this.isReady || !this.worker) {
         resolve({
           bestMove: null,
           evaluation: null,
           depth: 0,
           pv: [],
-          error: "Stockfish không khả dụng. Vui lòng cài đặt Stockfish trên máy tính.",
+          error: "Stockfish engine chưa sẵn sàng",
         });
         return;
       }
-
-      this.outputBuffer = "";
-      this.send(`position fen ${fen}`);
-      this.send(`go depth ${depth} movetime ${timeMs}`);
 
       let bestMove: string | null = null;
       let evaluation: number | null = null;
@@ -97,13 +91,8 @@ class StockfishEngine extends EventEmitter {
       let currentDepth = 0;
 
       const timeout = setTimeout(() => {
-        resolve({
-          bestMove,
-          evaluation,
-          depth: currentDepth,
-          pv: pvLine,
-        });
-      }, timeMs + 1000);
+        this.send("stop");
+      }, timeMs);
 
       const dataHandler = (data: string) => {
         const lines = data.split("\n");
@@ -120,7 +109,6 @@ class StockfishEngine extends EventEmitter {
             if (scoreMatch[1] === "cp") {
               evaluation = parseInt(scoreMatch[2]) / 100;
             } else {
-              // Mate score
               const mateIn = parseInt(scoreMatch[2]);
               evaluation = mateIn > 0 ? 100 : -100;
             }
@@ -137,7 +125,7 @@ class StockfishEngine extends EventEmitter {
           if (bestMoveMatch) {
             bestMove = bestMoveMatch[1];
             clearTimeout(timeout);
-            this.removeListener("data", dataHandler);
+            this.messageQueue = this.messageQueue.filter((h) => h !== dataHandler);
             resolve({
               bestMove,
               evaluation,
@@ -149,27 +137,23 @@ class StockfishEngine extends EventEmitter {
         }
       };
 
-      this.on("data", dataHandler);
+      this.messageQueue.push(dataHandler);
+      this.send(`position fen ${fen}`);
+      this.send(`go depth ${depth} movetime ${timeMs}`);
     });
   }
 
-  async getTopMoves(fen: string, numMoves: number = 5, depth: number = 15): Promise<MoveAnalysis[]> {
+  async getTopMoves(fen: string, numMoves: number = 5, depth: number = 12): Promise<MoveAnalysis[]> {
     return new Promise((resolve) => {
-      if (!this.isReady || !this.process) {
+      if (!this.isReady || !this.worker) {
         resolve([]);
         return;
       }
 
-      this.outputBuffer = "";
-      this.send("setoption name MultiPV value " + numMoves);
-      this.send(`position fen ${fen}`);
-      this.send(`go depth ${depth}`);
-
       const moves: Map<number, MoveAnalysis> = new Map();
 
       const timeout = setTimeout(() => {
-        this.send("setoption name MultiPV value 1");
-        resolve(Array.from(moves.values()).sort((a, b) => b.evaluation - a.evaluation));
+        this.send("stop");
       }, 5000);
 
       const dataHandler = (data: string) => {
@@ -200,7 +184,7 @@ class StockfishEngine extends EventEmitter {
 
           if (line.includes("bestmove")) {
             clearTimeout(timeout);
-            this.removeListener("data", dataHandler);
+            this.messageQueue = this.messageQueue.filter((h) => h !== dataHandler);
             this.send("setoption name MultiPV value 1");
             resolve(Array.from(moves.values()).sort((a, b) => b.evaluation - a.evaluation));
             return;
@@ -208,14 +192,17 @@ class StockfishEngine extends EventEmitter {
         }
       };
 
-      this.on("data", dataHandler);
+      this.messageQueue.push(dataHandler);
+      this.send("setoption name MultiPV value " + numMoves);
+      this.send(`position fen ${fen}`);
+      this.send(`go depth ${depth}`);
     });
   }
 
   quit(): void {
-    if (this.process) {
+    if (this.worker) {
       this.send("quit");
-      this.process.kill();
+      this.worker.terminate();
     }
   }
 }
@@ -254,7 +241,6 @@ function uciToSan(chess: Chess, uciMove: string): string {
 function formatEvaluation(eval_score: number | null, turn: "w" | "b"): string {
   if (eval_score === null) return "N/A";
 
-  // Adjust evaluation based on whose turn it is
   const adjustedEval = turn === "b" ? -eval_score : eval_score;
 
   if (Math.abs(adjustedEval) >= 100) {
@@ -292,8 +278,8 @@ const tools: Tool[] = [
         },
         depth: {
           type: "number",
-          description: "Độ sâu phân tích (mặc định: 15, tối đa: 25)",
-          default: 15,
+          description: "Độ sâu phân tích (mặc định: 12, tối đa: 20)",
+          default: 12,
         },
       },
       required: ["fen"],
@@ -311,8 +297,8 @@ const tools: Tool[] = [
         },
         depth: {
           type: "number",
-          description: "Độ sâu phân tích (mặc định: 15)",
-          default: 15,
+          description: "Độ sâu phân tích (mặc định: 12)",
+          default: 12,
         },
       },
       required: ["fen"],
@@ -335,8 +321,8 @@ const tools: Tool[] = [
         },
         depth: {
           type: "number",
-          description: "Độ sâu phân tích (mặc định: 15)",
-          default: 15,
+          description: "Độ sâu phân tích (mặc định: 12)",
+          default: 12,
         },
       },
       required: ["fen"],
@@ -414,12 +400,10 @@ class ChessMCPServer {
   }
 
   private setupHandlers(): void {
-    // List tools handler
     this.server.setRequestHandler(ListToolsRequestSchema, async () => ({
       tools,
     }));
 
-    // Call tool handler
     this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const { name, arguments: args } = request.params;
 
@@ -451,9 +435,8 @@ class ChessMCPServer {
   }
 
   private async analyzePosition(args: { fen: string; depth?: number }) {
-    const { fen, depth = 15 } = args;
+    const { fen, depth = 12 } = args;
 
-    // Validate FEN
     const chess = new Chess();
     try {
       chess.load(fen);
@@ -461,7 +444,7 @@ class ChessMCPServer {
       throw new Error("FEN không hợp lệ. Vui lòng kiểm tra lại.");
     }
 
-    const result = await this.engine.getBestMove(fen, Math.min(depth, 25));
+    const result = await this.engine.getBestMove(fen, Math.min(depth, 20));
     const legalMoves = chess.moves();
     const turn = chess.turn();
     const turnText = turn === "w" ? "Trắng" : "Đen";
@@ -501,7 +484,6 @@ class ChessMCPServer {
       response += `\n⚠️ ${result.error}`;
     }
 
-    // Check game status
     if (chess.isCheckmate()) {
       response += `\n\n🏁 **CHIẾU HẾT!** ${turn === "w" ? "Đen" : "Trắng"} thắng!`;
     } else if (chess.isDraw()) {
@@ -519,7 +501,7 @@ class ChessMCPServer {
   }
 
   private async getBestMove(args: { fen: string; depth?: number }) {
-    const { fen, depth = 15 } = args;
+    const { fen, depth = 12 } = args;
 
     const chess = new Chess();
     try {
@@ -534,7 +516,7 @@ class ChessMCPServer {
       };
     }
 
-    const result = await this.engine.getBestMove(fen, Math.min(depth, 25));
+    const result = await this.engine.getBestMove(fen, Math.min(depth, 20));
 
     if (!result.bestMove) {
       return {
@@ -550,7 +532,6 @@ class ChessMCPServer {
     response += `📈 Đánh giá sau khi đi: ${formatEvaluation(result.evaluation, turn)}\n`;
     response += `🔍 Độ sâu: ${result.depth}\n`;
 
-    // Explain the move
     const piece = chess.get(result.bestMove.substring(0, 2) as Square);
     if (piece) {
       const pieceNames: { [key: string]: string } = {
@@ -565,7 +546,7 @@ class ChessMCPServer {
   }
 
   private async getTopMoves(args: { fen: string; num_moves?: number; depth?: number }) {
-    const { fen, num_moves = 5, depth = 15 } = args;
+    const { fen, num_moves = 5, depth = 12 } = args;
 
     const chess = new Chess();
     try {
@@ -574,13 +555,13 @@ class ChessMCPServer {
       throw new Error("FEN không hợp lệ");
     }
 
-    const moves = await this.engine.getTopMoves(fen, Math.min(num_moves, 10), Math.min(depth, 20));
+    const moves = await this.engine.getTopMoves(fen, Math.min(num_moves, 10), Math.min(depth, 15));
     const turn = chess.turn();
 
     let response = `📋 **TOP ${num_moves} NƯỚC ĐI TỐT NHẤT**\n\n`;
 
     if (moves.length === 0) {
-      response += "Không thể phân tích. Stockfish có thể chưa được cài đặt.\n";
+      response += "Đang khởi động engine...\n";
       response += "\nCác nước đi hợp lệ: " + chess.moves().slice(0, 10).join(", ");
     } else {
       moves.forEach((move, index) => {
@@ -612,7 +593,6 @@ class ChessMCPServer {
     let response = `♟️ **CÁC NƯỚC ĐI HỢP LỆ** (${turnText})\n\n`;
     response += `Tổng: ${moves.length} nước đi\n\n`;
 
-    // Group moves by piece
     const pieceGroups: { [key: string]: string[] } = {};
     const pieceNames: { [key: string]: string } = {
       p: "Tốt", r: "Xe", n: "Mã", b: "Tượng", q: "Hậu", k: "Vua"
@@ -645,7 +625,6 @@ class ChessMCPServer {
       throw new Error("FEN không hợp lệ");
     }
 
-    // Try to make the move
     let madeMove;
     try {
       madeMove = chess.move(move);
@@ -653,18 +632,15 @@ class ChessMCPServer {
       throw new Error(`Nước đi '${move}' không hợp lệ cho vị trí này`);
     }
 
-    // Get position evaluation after the move
     const newFen = chess.fen();
     chess.undo();
     const turn = chess.turn();
 
-    // Get best move for comparison
     const bestResult = await this.engine.getBestMove(fen);
     const afterMoveResult = await this.engine.getBestMove(newFen);
 
     let response = `🔍 **ĐÁNH GIÁ NƯỚC ĐI: ${madeMove.san}**\n\n`;
 
-    // Compare with best move
     if (bestResult.bestMove) {
       const bestMoveSan = uciToSan(chess, bestResult.bestMove);
       const isBestMove = bestMoveSan === madeMove.san;
@@ -674,9 +650,7 @@ class ChessMCPServer {
       } else {
         response += `📊 Nước đi tốt nhất: **${bestMoveSan}**\n`;
 
-        // Calculate eval difference
         if (bestResult.evaluation !== null && afterMoveResult.evaluation !== null) {
-          // afterMoveResult is from opponent's perspective, so negate it
           const moveEval = -afterMoveResult.evaluation;
           const diff = bestResult.evaluation - moveEval;
 
@@ -695,7 +669,6 @@ class ChessMCPServer {
 
     response += `\n📈 Đánh giá sau nước đi: ${formatEvaluation(afterMoveResult.evaluation ? -afterMoveResult.evaluation : null, turn)}`;
 
-    // Add move description
     const pieceNames: { [key: string]: string } = {
       p: "Tốt", r: "Xe", n: "Mã", b: "Tượng", q: "Hậu", k: "Vua"
     };
@@ -736,13 +709,11 @@ class ChessMCPServer {
 
     let response = `📖 **PHÂN TÍCH CHI TIẾT VỊ TRÍ**\n\n`;
 
-    // Basic info
     response += `**1. Thông tin cơ bản:**\n`;
     response += `- Lượt đi: ${turnText}\n`;
     response += `- Đánh giá: ${formatEvaluation(result.evaluation, turn)}\n`;
     response += `- Nhận định: ${getPositionAssessment(result.evaluation)}\n\n`;
 
-    // Material count
     const board = chess.board();
     const material = { w: 0, b: 0 };
     const pieces = { w: { p: 0, n: 0, b: 0, r: 0, q: 0 }, b: { p: 0, n: 0, b: 0, r: 0, q: 0 } };
@@ -773,7 +744,6 @@ class ChessMCPServer {
     }
     response += `\n`;
 
-    // Check status
     response += `**3. Trạng thái:**\n`;
     if (chess.isCheckmate()) {
       response += `- 🏁 CHIẾU HẾT! ${turn === "w" ? "Đen" : "Trắng"} thắng!\n`;
@@ -785,7 +755,6 @@ class ChessMCPServer {
       response += `- Ván cờ đang tiếp tục\n`;
     }
 
-    // Castling rights
     const fenParts = fen.split(" ");
     const castling = fenParts[2] || "-";
     response += `\n**4. Quyền nhập thành:**\n`;
@@ -798,7 +767,6 @@ class ChessMCPServer {
       if (castling.includes("q")) response += `- Đen: Nhập thành dài ✓\n`;
     }
 
-    // Best move suggestion
     if (result.bestMove && !chess.isGameOver()) {
       const bestMoveSan = uciToSan(chess, result.bestMove);
       response += `\n**5. Gợi ý:**\n`;
@@ -830,26 +798,20 @@ class ChessMCPServer {
   }
 
   async run(): Promise<void> {
-    // Try to initialize Stockfish engine
-    console.error("Đang khởi động Chess MCP Server...");
+    console.error("🚀 Đang khởi động Chess MCP Server (stockfish.js - không cần cài đặt)...");
     this.engineReady = await this.engine.init();
 
     if (this.engineReady) {
-      console.error("✓ Stockfish engine đã sẵn sàng");
+      console.error("✓ Stockfish.js engine đã sẵn sàng!");
     } else {
-      console.error("⚠ Stockfish không khả dụng. Một số tính năng sẽ bị giới hạn.");
-      console.error("  Để có đầy đủ tính năng, hãy cài đặt Stockfish:");
-      console.error("  - macOS: brew install stockfish");
-      console.error("  - Ubuntu: sudo apt install stockfish");
-      console.error("  - Windows: Tải từ https://stockfishchess.org/download/");
+      console.error("⚠ Không thể khởi động Stockfish.js");
     }
 
     const transport = new StdioServerTransport();
     await this.server.connect(transport);
-    console.error("Chess MCP Server đang chạy...");
+    console.error("✓ Chess MCP Server đang chạy...");
   }
 }
 
-// Run server
 const server = new ChessMCPServer();
 server.run().catch(console.error);
